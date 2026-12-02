@@ -4,12 +4,18 @@ description: >
  Use when writing, generating, reviewing, or improving D2 diagram code.
   Trigger when the user asks to create architecture diagrams, flowcharts,
   sequence diagrams, ER diagrams, class diagrams, or any diagram using D2 syntax.
-  Also trigger when working with .d2 files or when the d2_render MCP tool is available.
+  Also trigger when editing ```d2 blocks in Obsidian notes, working with .d2 files,
+  or when the d2_validate / d2_render MCP tools are available.
 ---
 
 # D2 Diagram Language
 
 D2 is a declarative diagram scripting language that compiles to SVG. Text → diagrams.
+
+**Target engine:** diagrams live in ```` ```d2 ```` code blocks of Obsidian notes and are rendered
+by the "D2 Standalone" plugin, which embeds `@terrastruct/d2` 0.1.33 (D2 compiler `v0.7.0-HEAD`).
+The `d2-validator-mcp` server runs that exact engine: code that passes `d2_validate` renders in
+Obsidian. Syntax from later D2 versions, `@import`, and the TALA layout engine are **not available**.
 Docs: https://d2lang.com | Playground: https://play.d2lang.com
 
 ---
@@ -82,21 +88,24 @@ Choose the right diagram type before writing any code:
    │  └──────────────────┘                    │
    └──────────────────────────────────────────┘
 
-   Does this look right? I'll render the SVG if so.
+   Does this look right? If so, I'll validate it and write it into the note.
    ```
 
    **Rules:**
    - Always call `d2_inspect` first — draw from its output, not from memory
    - Do NOT use `d2_render(ascii=true)` — D2's ASCII renderer has known bugs
-   - Do NOT skip the preview and go straight to SVG
+   - Do NOT skip the preview and go straight to writing the note
    - If the user requests changes, update the D2 code, re-inspect, redraw
 
-4. **Only if the user confirms the structure, render SVG:** `d2_render(d2_code=..., skip_fonts=true)`
-5. **If invalid at either step,** call `d2_validate` to get specific line/column errors
-6. **When saving:** write the `.d2` source first (instant), SVG render last (see [Saving Rendered SVGs](#saving-rendered-svgs))
-7. **Iterate** — adjust based on feedback, re-render ASCII to confirm, then SVG
+4. **Call `d2_validate` before writing the code into a note.** Fix every error it reports
+   (it gives `line`/`column` for each) and validate again until `valid: true`.
+5. **Write the D2 source into the note** (see [Writing Diagrams into Notes](#writing-diagrams-into-notes)).
+   Obsidian renders it; there is no SVG to produce or save.
+6. **Render an SVG only if the user asks for one** (e.g. to share outside Obsidian):
+   `d2_render(d2_code=...)` — `skip_fonts` is already `true` by default.
+7. **Iterate** — adjust based on feedback, re-inspect and redraw the ASCII preview, validate again
 
-**Rule:** `skip_fonts` defaults to `true` — never override it unless the user explicitly asks for embedded fonts. System fonts are indistinguishable from Source Sans Pro in practice, and skipping fonts reduces render time and SVG size by ~500KB.
+**Rule:** `skip_fonts` defaults to `true` — never set it to `false` unless the user explicitly asks for embedded fonts, whether the SVG is shown in the conversation or saved. System fonts are indistinguishable from Source Sans Pro in practice, and skipping fonts reduces render time and SVG size by ~500KB.
 
 ---
 
@@ -784,7 +793,7 @@ server -> db: {
 }
 ```
 
-Tooltips and links are embedded in the SVG and work when opened in a browser. To force the tooltip appendix to render even on shapes without tooltips, add `forceAppendix: true` to your render options (not yet exposed in the `d2_render` tool — use in-file config or omit).
+Tooltips and links are embedded in the SVG and work when opened in a browser. To force the tooltip appendix to render even when the diagram has no tooltips or links, pass `force_appendix=true` to `d2_render`. (Only relevant for exported SVGs: in Obsidian the plugin does its own rendering.)
 
 ---
 
@@ -813,41 +822,35 @@ dashboard: {
 
 ---
 
-## Imports
+## Imports — not available
 
-```d2
-# Spread file contents into current scope
-...@shared_styles.d2
-
-# Assign file to a key
-network: @network_diagram.d2
-
-# Import specific object from file
-db_schema: @schema.users
-```
+D2's `@file` imports (`...@shared_styles.d2`, `x: @other.d2`) are **not supported** here: each
+```` ```d2 ```` block is compiled on its own, with no access to other files, both by the Obsidian
+plugin and by `d2-validator-mcp` (`d2_validate` reports `failed to import ...: file does not exist`).
+Inline what you need instead: repeat shared `classes`/`vars` in each diagram that uses them.
 
 ---
 
-## Saving Rendered SVGs
+## Writing Diagrams into Notes
 
-**Save in this order — write source first, SVG second:**
+Diagrams are D2 source in a fenced block of the Obsidian note — the plugin renders them, so do not
+create `.d2` or `.svg` files unless the user asks for them:
 
-**Step 1 — Write the D2 source immediately** (no render needed, instant):
-Write the D2 code to `diagrams/<stem>.d2` with the Write tool.
+````markdown
+```d2
+kamui: pfSense KAMUI
+lan: LAN { biggy: Biggy }
+kamui -> lan: VLAN
+```
+````
 
-**Step 2 — Reuse the SVG from the conversation render:**
-The SVG you already rendered with `skip_fonts=true` (default) is the save-worthy output. Write it to `diagrams/<stem>.svg`. No second render needed.
-
-**Embedded fonts:** `skip_fonts=true` is the default and correct for saved files too — system fonts are indistinguishable from Source Sans Pro in practice. Only render with `skip_fonts=false` if the user explicitly asks for embedded fonts, and warn them it will add ~500KB and take significantly longer.
-
-**Filename convention:**
-- Directory: `diagrams/` relative to project root (create if missing)
-- Stem: `YYYY-MM-DD_HH-MM_<slug>` — local time, 24-hour, 2–4 word slug
-- Examples: `2025-06-01_14-32_auth-flow-sequence`, `2025-06-01_09-05_aws-three-tier`
-
-After saving, tell the user the paths. SVGs open in any browser and are fully interactive (tooltips, links, animations).
-
-**For HTML embedding:** add `no_xml_tag=true` to omit the `<?xml?>` declaration.
+- **Validate first:** only write code that `d2_validate` returned `valid: true` for. Never leave a
+  block in a note in a state that fails to compile.
+- **Edit in place:** when changing an existing diagram, replace the content of that block only —
+  keep the fence (` ```d2 ` … ` ``` `) and the text around it untouched.
+- **One diagram per block.** Keep each block self-contained (no imports, see above).
+- **Exported SVG (only on request):** render with `d2_render` (`skip_fonts` stays `true`), add
+  `no_xml_tag=true` for HTML embedding, and save it where the user asks.
 
 ---
 
@@ -874,15 +877,15 @@ These are things D2 does that Mermaid cannot — reach for them when appropriate
 - **One diagram per concept** — an architecture diagram and a sequence diagram for the same system are more useful than a single diagram trying to show both
 - **Prefer containers over flat graphs** — D2's nesting is a strength; use it to group related components
 - **Use `style.animated: true`** on connections to show active data flow — it's more informative than color alone
-- **Iterate with the user** — render, show, ask "does this capture what you meant?", adjust
-- **Use `d2_validate` before `d2_render`** if you're unsure about syntax — it returns specific line/column errors
+- **Iterate with the user** — preview, ask "does this capture what you meant?", adjust
+- **Always `d2_validate` before writing into a note** — it returns specific line/column errors
 
 ---
 
 ## Common Mistakes
 
 **Do not use `d2_render(ascii=true)` for structural previews:**
-The D2 ASCII renderer (added in v0.7.1) has known bugs: `direction: right` with cross-container connections garbles output, and reverse/back-arrows (reply, response) produce tangled routing even with `direction: down`. Terrastruct has acknowledged the approach is architecturally flawed and a rewrite is in progress.
+The D2 ASCII renderer (present in this engine's `v0.7.0-HEAD` build) has known bugs: `direction: right` with cross-container connections garbles output, and reverse/back-arrows (reply, response) produce tangled routing even with `direction: down`. Terrastruct has acknowledged the approach is architecturally flawed and a rewrite is in progress.
 
 Use `d2_inspect` instead — it generates a reliable text summary from the compiled diagram object, with no rendering involved.
 
@@ -925,5 +928,5 @@ server -> db            # correct — uses the key
 "API Server" -> db      # WRONG — this creates a new shape named "API Server"
 ```
 
-**`skip_fonts=true` by default in conversation:**
-Always pass `skip_fonts=true` when rendering for display in conversation. Only omit it (i.e. use `skip_fonts=false`) when saving the final SVG to disk. Each render without `skip_fonts=true` adds ~500KB of base64 font data to your context.
+**`skip_fonts` stays `true`:**
+`d2_render` strips embedded fonts by default (`skip_fonts=true`), both for SVGs shown in the conversation and for SVGs saved on request. Only set `skip_fonts=false` when the user explicitly asks for embedded fonts — it adds ~500KB of base64 font data per render.
