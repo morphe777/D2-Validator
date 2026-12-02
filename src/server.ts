@@ -600,6 +600,54 @@ Layout guidance:
     }
   );
 
+  // Tool: d2_engine_version
+  server.registerTool(
+    "d2_engine_version",
+    {
+      title: "D2 Engine Version",
+      description: `Return the version of the D2 engine used by this server.
+
+Use it to check that this validator runs the same engine as the renderer that will
+display the diagram (e.g. the Obsidian D2 Standalone plugin).
+
+Args: (none)
+
+Returns:
+  JSON object:
+  {
+    "package": "@terrastruct/d2",
+    "version": string,    // npm package version of @terrastruct/d2 (e.g. "0.1.33")
+    "d2Version": string   // version of the D2 compiler inside the WASM build (e.g. "v0.7.0-HEAD")
+  }`,
+      inputSchema: z.object({}).strict(),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async () => {
+      try {
+        // version()/jsVersion() exist at runtime but are missing from the package's index.d.ts.
+        const d2 = getD2() as D2 & { version(): Promise<string>; jsVersion(): Promise<string> };
+        const version = await d2.jsVersion();
+        const d2Version = await d2.version();
+        const output = { package: "@terrastruct/d2", version, d2Version };
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(output) }],
+          structuredContent: output,
+        };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: `Error reading D2 engine version: ${msg}` }],
+        };
+      }
+    }
+  );
+
   return server;
 }
 
