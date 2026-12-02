@@ -4,23 +4,32 @@
  */
 
 import { loadConfig } from "./config.js";
+import { D2Engine } from "./engine.js";
 import { createHttpServer } from "./http.js";
-import { warmUp } from "./server.js";
 
 const config = loadConfig();
-const httpServer = createHttpServer(config);
+const engine = new D2Engine({ timeoutMs: config.compileTimeoutMs });
+const httpServer = createHttpServer({ engine, config });
 
 httpServer.listen(config.port, config.host, () => {
-  console.error(`d2-validator-mcp listening on http://${config.host}:${config.port}/mcp`);
+  console.error(
+    `d2-validator-mcp listening on http://${config.host}:${config.port}/mcp ` +
+      `(auth: ${config.token ? "bearer token" : "disabled"}, max input: ${config.maxInputBytes / 1024} KB, ` +
+      `timeout: ${config.compileTimeoutMs} ms)`
+  );
 });
 
-warmUp()
+engine
+  .start()
   .then(() => console.error("D2 WASM engine ready"))
-  .catch((err: unknown) => console.error("D2 WASM warmup error:", err));
+  .catch((err: unknown) => console.error("D2 WASM engine failed to start:", err));
 
 function shutdown(signal: string): void {
   console.error(`${signal} received, shutting down`);
-  httpServer.close(() => process.exit(0));
+  httpServer.close(() => {
+    engine.close();
+    process.exit(0);
+  });
   setTimeout(() => process.exit(0), 5000).unref();
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));

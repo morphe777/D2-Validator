@@ -6,31 +6,15 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { D2, type CompileOptions } from "@terrastruct/d2";
+import type { CompileOptions } from "@terrastruct/d2";
 import { summarizeD2 } from "./inspect.js";
+import type { D2Engine } from "./engine.js";
+import type { Config } from "./config.js";
+import { formatD2Errors, parseD2Errors } from "./errors.js";
 
 // --- Constants ---
 
 const CHARACTER_LIMIT = 200_000;
-const RENDER_TIMEOUT_MS = 30_000; // 30s — ELK can hang for minutes, fail fast instead
-const VALIDATE_TIMEOUT_MS = 10_000; // 10s — compile-only is fast unless ELK is set in vars
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error(
-          `${label} timed out after ${ms / 1000}s. ` +
-          `If you used layout-engine: elk, switch to dagre (or remove the layout setting entirely) — ` +
-          `ELK is extremely slow in WASM.`
-        )),
-        ms
-      )
-    ),
-  ]);
-}
-
 // Theme catalog (from d2 themes command)
 const THEMES = {
   light: [
@@ -65,17 +49,6 @@ function stripFontFaces(svg: string): string {
   return svg.replace(/@font-face\s*\{[^{}]*\}/g, "").replace(/\n{3,}/g, "\n\n");
 }
 
-// --- D2 WASM instance (shared, lazily initialized) ---
-
-let d2Instance: D2 | null = null;
-
-export function getD2(): D2 {
-  if (!d2Instance) {
-    d2Instance = new D2();
-  }
-  return d2Instance;
-}
-
 // --- Zod schemas ---
 
 enum Layout {
@@ -88,7 +61,6 @@ const RenderInputSchema = z
     d2_code: z
       .string()
       .min(1, "D2 code cannot be empty")
-      .max(100_000, "D2 code too large (limit 100K chars)")
       .describe("The D2 diagram source code to render"),
     theme_id: z
       .number()
@@ -192,16 +164,33 @@ const ValidateInputSchema = z
     d2_code: z
       .string()
       .min(1, "D2 code cannot be empty")
-      .max(100_000, "D2 code too large (limit 100K chars)")
       .describe("The D2 diagram source code to validate"),
   })
   .strict();
 
 type ValidateInput = z.infer<typeof ValidateInputSchema>;
 
+// --- Input size guard ---
+
+function inputTooLarge(code: string, maxBytes: number): string | null {
+  const size = Buffer.byteLength(code, "utf8");
+  if (size <= maxBytes) return null;
+  return `D2 code too large: ${size} bytes (limit ${maxBytes} bytes = ${maxBytes / 1024} KB, see MAX_INPUT_KB).`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // --- MCP Server ---
 
-export function createMcpServer(): McpServer {
+export interface ServerDeps {
+  engine: D2Engine;
+  config: Pick<Config, "maxInputBytes">;
+}
+
+/** Build an MCP server exposing the D2 tools. Cheap: one is created per HTTP request. */
+export function createMcpServer({ engine, config }: ServerDeps): McpServer {
   const server = new McpServer({
     name: "d2-validator-mcp",
     version: "1.0.0",
@@ -262,8 +251,11 @@ Error Handling:
       },
     },
     async (params: RenderInput) => {
+      const tooLarge = inputTooLarge(params.d2_code, config.maxInputBytes);
+      if (tooLarge) {
+        return { isError: true, content: [{ type: "text" as const, text: `Error: ${tooLarge}` }] };
+      }
       try {
-        const d2 = getD2();
 
         const compileOptions: CompileOptions = {};
         if (params.layout !== undefined) compileOptions.layout = params.layout;
@@ -279,11 +271,7 @@ Error Handling:
         if (params.ascii_mode !== undefined) compileOptions.asciiMode = params.ascii_mode;
         if (params.no_xml_tag !== undefined) compileOptions.noXMLTag = params.no_xml_tag;
 
-        const result = await withTimeout(
-          d2.compile(params.d2_code, { options: compileOptions }),
-          RENDER_TIMEOUT_MS,
-          "d2_render compile"
-        );
+        const result = await engine.compile(params.d2_code, compileOptions);
 
         // result.renderOptions comes from the compile step and includes settings embedded
         // in the D2 source (vars.d2-config). We merge our explicit params on top so that
@@ -303,11 +291,7 @@ Error Handling:
         if (params.no_xml_tag !== undefined) renderOptions.noXMLTag = params.no_xml_tag;
         if (params.force_appendix !== undefined) renderOptions.forceAppendix = params.force_appendix;
 
-        let svg = await withTimeout(
-          d2.render(result.diagram, renderOptions),
-          RENDER_TIMEOUT_MS,
-          "d2_render render"
-        );
+        let svg = await engine.render(result.diagram, renderOptions);
 
         if (params.skip_fonts) {
           svg = stripFontFaces(svg);
@@ -333,14 +317,13 @@ Error Handling:
           content: [{ type: "text" as const, text: svg }],
         };
       } catch (error) {
-        const msg =
-          error instanceof Error ? error.message : String(error);
+        const msg = formatD2Errors(parseD2Errors(errorMessage(error)));
         return {
           isError: true,
           content: [
             {
               type: "text" as const,
-              text: `Error rendering D2 diagram: ${msg}\n\nTip: Use d2_validate to check for syntax errors first.`,
+              text: `Error rendering D2 diagram:\n${msg}\n\nTip: Use d2_validate to check for syntax errors first.`,
             },
           ],
         };
@@ -364,8 +347,12 @@ Returns:
   JSON object:
   {
     "valid": boolean,     // Whether the code is syntactically and semantically valid
-    "error": string       // Error message if invalid (omitted if valid)
+    "error": string,      // Raw engine error message (omitted if valid)
+    "errors": [           // Parsed errors (omitted if valid)
+      { "line": number | null, "column": number | null, "message": string }
+    ]
   }
+  line/column are 1-based; null when the engine gave no position (e.g. timeout).
 
 Examples:
   - Check before rendering: validate first, then d2_render only if valid=true
@@ -383,22 +370,24 @@ Error Handling:
       },
     },
     async (params: ValidateInput) => {
+      const tooLarge = inputTooLarge(params.d2_code, config.maxInputBytes);
+      if (tooLarge) {
+        const output = { valid: false, error: tooLarge, errors: [{ line: null, column: null, message: tooLarge }] };
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(output) }],
+          structuredContent: output,
+        };
+      }
       try {
-        const d2 = getD2();
-        await withTimeout(
-          d2.compile(params.d2_code),
-          VALIDATE_TIMEOUT_MS,
-          "d2_validate compile"
-        );
+        await engine.compile(params.d2_code);
         const output = { valid: true };
         return {
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
           structuredContent: output,
         };
       } catch (error) {
-        const msg =
-          error instanceof Error ? error.message : String(error);
-        const output = { valid: false, error: msg };
+        const msg = errorMessage(error);
+        const output = { valid: false, error: msg, errors: parseD2Errors(msg) };
         return {
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
           structuredContent: output,
@@ -461,22 +450,21 @@ Error handling:
       },
     },
     async (params: { d2_code: string }) => {
+      const tooLarge = inputTooLarge(params.d2_code, config.maxInputBytes);
+      if (tooLarge) {
+        return { isError: true, content: [{ type: "text" as const, text: `Error: ${tooLarge}` }] };
+      }
       try {
-        const d2 = getD2();
-        const result = await withTimeout(
-          d2.compile(params.d2_code),
-          VALIDATE_TIMEOUT_MS,
-          "d2_inspect compile"
-        );
+        const result = await engine.compile(params.d2_code);
         const summary = summarizeD2(result.diagram);
         return {
           content: [{ type: "text" as const, text: summary }],
         };
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
+        const msg = formatD2Errors(parseD2Errors(errorMessage(error)));
         return {
           isError: true,
-          content: [{ type: "text" as const, text: `Error inspecting D2 diagram: ${msg}` }],
+          content: [{ type: "text" as const, text: `Error inspecting D2 diagram:\n${msg}` }],
         };
       }
     }
@@ -629,10 +617,8 @@ Returns:
     },
     async () => {
       try {
-        // version()/jsVersion() exist at runtime but are missing from the package's index.d.ts.
-        const d2 = getD2() as D2 & { version(): Promise<string>; jsVersion(): Promise<string> };
-        const version = await d2.jsVersion();
-        const d2Version = await d2.version();
+        const version = await engine.jsVersion();
+        const d2Version = await engine.d2Version();
         const output = { package: "@terrastruct/d2", version, d2Version };
         return {
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -649,17 +635,4 @@ Returns:
   );
 
   return server;
-}
-
-let engineReady = false;
-
-/** True once the D2 WASM engine has loaded and compiled a first diagram. */
-export function isEngineReady(): boolean {
-  return engineReady;
-}
-
-/** Load the engine and warm up the dagre code path so the first real call doesn't pay the JIT cost. */
-export async function warmUp(): Promise<void> {
-  await getD2().compile("a -> b", { options: { layout: "dagre" } });
-  engineReady = true;
 }
