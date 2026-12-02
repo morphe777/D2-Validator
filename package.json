@@ -10,7 +10,8 @@
     "build": "tsc",
     "clean": "rm -rf dist",
     "prepare": "npm run build",
-    "test": "node test-live.mjs"
+    "test": "node test-live.mjs",
+    "check-plugin-version": "node scripts/check-plugin-version.mjs"
   },
   "engines": {
     "node": ">=18"
