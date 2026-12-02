@@ -1,17 +1,9 @@
 {
-  "name": "d2-mcp",
+  "name": "d2-validator-mcp",
   "version": "1.0.0",
-  "description": "MCP server for D2 diagram language — render, format, and validate D2 diagrams via WASM (no d2 binary required)",
+  "description": "Stateless network MCP server validating D2 with the exact @terrastruct/d2 WASM engine used by the Obsidian D2 Standalone plugin",
   "type": "module",
   "main": "dist/index.js",
-  "bin": {
-    "d2-mcp": "dist/index.js"
-  },
-  "files": [
-    "dist/",
-    "skills/",
-    "src/"
-  ],
   "scripts": {
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
@@ -25,12 +17,13 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.6.1",
-    "@terrastruct/d2": "^0.1.33",
+    "@terrastruct/d2": "0.1.33",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
-  }
+  },
+  "private": true
 }
