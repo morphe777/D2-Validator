@@ -192,7 +192,10 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 4. Déployer, puis vérifier que le conteneur passe `healthy`.
 
 Le compose fige la version de l'image (jamais `latest`) et utilise un système de fichiers
-en lecture seule, `cap_drop: ALL`, `no-new-privileges` et des limites mémoire/PID.
+en lecture seule, `cap_drop: ALL` et des limites mémoire/PID. Pas de
+`no-new-privileges` : avec Docker installé via snap (cas de l'hôte de déploiement), cette
+option empêche le conteneur de démarrer (`exec /usr/local/bin/docker-entrypoint.sh:
+operation not permitted`).
 
 ## Mise à jour quand le plugin change de version D2
 
