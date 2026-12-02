@@ -1,24 +1,25 @@
-# d2-validator-mcp — stack for Portainer (Stacks > Add stack > Repository).
-#
-# The fork is private and not pushed to any registry: build the image on the Docker
-# host first (see README, "Deployment"), e.g.
-#   docker build -t d2-validator-mcp:d2-0.1.33 /path/to/d2-validator-mcp
-# then deploy this stack. Set MCP_TOKEN in Portainer's "Environment variables".
+# d2-validator-mcp — stack de production (Portainer, mode Repository, ou docker compose).
+# Serveur MCP sans état qui valide le code D2 avec le moteur du plugin Obsidian « D2 Standalone ».
+# Aucune donnée, aucun volume. Réseau local / VPN uniquement : ne pas exposer sur Internet.
+# Le port est publié sur D2V_BIND_IP (l'adresse du serveur sur le réseau local ; 127.0.0.1 par défaut :
+# la machine seule). MCP_TOKEN se renseigne dans Portainer › Environment variables, jamais dans le dépôt.
 
 services:
   d2-validator-mcp:
-    image: ${D2V_IMAGE:-d2-validator-mcp:d2-0.1.33}
-    pull_policy: never # local image, never pulled from a registry
+    # A fixed version, never « latest ». Update = change the version here; going back = put the previous one.
+    image: morphe777/d2-validator-mcp:1.0.0
     container_name: d2-validator-mcp
     restart: unless-stopped
     ports:
-      - "${D2V_PORT:-3000}:3000"
+      - "${D2V_BIND_IP:-127.0.0.1}:${D2V_PORT:-3000}:3000"
     environment:
+      TZ: Europe/Paris
       PORT: "3000"
+      # Jeton Bearer exigé sur /mcp. Vide : authentification désactivée.
       MCP_TOKEN: ${MCP_TOKEN:-}
       MAX_INPUT_KB: ${MAX_INPUT_KB:-256}
       COMPILE_TIMEOUT_MS: ${COMPILE_TIMEOUT_MS:-10000}
-    # Hardening: stateless service, no writes, no privileges.
+    # Durcissement : service sans état, aucune écriture, aucun privilège.
     read_only: true
     cap_drop:
       - ALL

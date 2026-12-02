@@ -5,8 +5,8 @@
 # both architectures. (No $BUILDPLATFORM trick, so it also works with the legacy
 # builder used when buildx is absent, e.g. Portainer on a plain Docker host.)
 #
-#   docker build -t d2-validator-mcp:local .
-#   docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/d2-validator-mcp:<tag> --push .
+# Normal build + push: install/build-and-push.sh (Docker Hub morphe777/d2-validator-mcp).
+#   docker buildx build --platform linux/amd64,linux/arm64 -t morphe777/d2-validator-mcp:<version> --push .
 
 ARG NODE_VERSION=24
 
@@ -26,6 +26,15 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 # --- runtime ---
 FROM node:${NODE_VERSION}-alpine
+ARG VERSION=dev
+ARG BUILD_DATE=unknown
+ARG D2_ENGINE_VERSION=unknown
+LABEL org.opencontainers.image.title="d2-validator-mcp" \
+      org.opencontainers.image.description="Stateless MCP server validating D2 with the Obsidian D2 Standalone engine" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.licenses="MIT" \
+      io.d2-validator-mcp.d2-engine-version="${D2_ENGINE_VERSION}"
 ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0

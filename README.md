@@ -9,7 +9,8 @@ Les agents IA (Claude et autres) qui modifient des blocs ` ```d2 ` dans les
 notes appellent `d2_validate` avant d'écrire : ce que le service déclare valide se
 compile de la même façon dans Obsidian.
 
-Fork privé de [ItsJooL/d2-mcp](https://github.com/ItsJooL/d2-mcp) (MIT), non publié.
+Fork privé de [ItsJooL/d2-mcp](https://github.com/ItsJooL/d2-mcp) (MIT) : le code n'est pas publié ;
+l'image Docker est **publique** sur Docker Hub (`morphe777/d2-validator-mcp`, dépôt dédié, distinct de Mémento) et déployée sur l'infra Docker.
 
 ## Outils MCP
 
@@ -61,8 +62,9 @@ alors une seule entrée avec le message brut.
 | `MAX_INPUT_KB` | `256` | Taille max du code D2 (en Ko, octets UTF-8) acceptée par **tous** les outils. Le corps HTTP est limité en conséquence. |
 | `COMPILE_TIMEOUT_MS` | `10000` | Durée max d'**un** appel au moteur (compilation, rendu). Au-delà, l'appel échoue et le worker est tué puis recréé. |
 
-Compose uniquement : `D2V_PORT` (port publié sur l'hôte, défaut 3000) et `D2V_IMAGE`
-(image à utiliser, défaut `d2-validator-mcp:d2-0.1.33`).
+Compose uniquement : `D2V_BIND_IP` (adresse de l'hôte sur laquelle publier le port,
+défaut `127.0.0.1` : la machine seule ; mettre l'IP LAN pour les agents du réseau) et
+`D2V_PORT` (port publié, défaut 3000).
 
 ## Sécurité et fonctionnement
 
@@ -147,40 +149,50 @@ release** (ou à `PLUGIN_REF=<tag|branche|commit>`) et sort en `1` si sa version
 `GITHUB_TOKEN` est optionnel (quota de l'API GitHub). C'est un outil de développement :
 le serveur, lui, ne fait aucune requête sortante.
 
-## Docker
+## Image Docker (build et push)
 
-Build local (amd64, testé) :
+Même procédure que Mémento : `install/build-and-push.sh`, lancé depuis cette machine
+(Docker connecté au compte Docker Hub `morphe777`). Le script refuse de construire si des
+modifications ne sont pas commitées, ou si le commit courant n'a pas le tag `v<version>`
+(version lue dans `package.json`).
 
 ```bash
-docker build -t d2-validator-mcp:d2-0.1.33 .
-docker run -d -p 3000:3000 -e MCP_TOKEN=change-me d2-validator-mcp:d2-0.1.33
+npm test && npm run check-plugin-version   # contrôles locaux
+git tag v1.0.0                              # tag = version de package.json
+install/build-and-push.sh --no-push         # build seul, pour vérifier
+install/build-and-push.sh                   # build + push morphe777/d2-validator-mcp:1.0.0 et :latest
+```
+
+L'image porte les labels OCI (`version`, `created`) et
+`io.d2-validator-mcp.d2-engine-version` (version de `@terrastruct/d2` embarquée).
+
+Test rapide de l'image en local :
+
+```bash
+docker run -d -p 127.0.0.1:3000:3000 -e MCP_TOKEN=change-me morphe777/d2-validator-mcp:1.0.0
 curl -s localhost:3000/health
 ```
 
-Multi-arch amd64 + arm64 (nécessite buildx et QEMU ; non testé ici) :
+Multi-arch amd64 + arm64, si l'infra Docker passe sur arm64 (nécessite buildx et QEMU ;
+non testé) :
 
 ```bash
 docker buildx create --use --name multi        # une seule fois
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t <registre-privé>/d2-validator-mcp:d2-0.1.33 --push .
+  --build-arg VERSION=1.0.0 -t morphe777/d2-validator-mcp:1.0.0 --push .
 ```
-
-Pour un seul hôte arm64 sans registre, construire directement sur cet hôte avec
-`docker build` : le Dockerfile ne contient rien de spécifique à une architecture.
 
 ## Déploiement (Portainer, mode Repository)
 
-Le fork reste privé : l'image est construite sur l'hôte Docker, pas tirée d'un registre.
+1. Copier `docker-compose.yml` dans le repo `stacks` (par exemple `d2-validator-mcp/docker-compose.yml`).
+2. Portainer → *Stacks* → *Add stack* → *Repository* : URL du repo `stacks`, chemin du compose.
+3. *Environment variables* : `MCP_TOKEN` (obligatoire en pratique), `D2V_BIND_IP` (IP LAN
+   du serveur Docker pour que les agents l'atteignent), et si besoin `D2V_PORT`,
+   `MAX_INPUT_KB`, `COMPILE_TIMEOUT_MS`.
+4. Déployer, puis vérifier que le conteneur passe `healthy`.
 
-1. Sur l'hôte Docker : `git clone <fork> && docker build -t d2-validator-mcp:d2-0.1.33 <fork>`.
-2. Copier `docker-compose.yml` dans le repo `stacks` (par exemple `d2-validator-mcp/docker-compose.yml`).
-3. Portainer → *Stacks* → *Add stack* → *Repository* : URL du repo `stacks`, chemin du compose.
-4. *Environment variables* : `MCP_TOKEN` (obligatoire en pratique), et si besoin
-   `D2V_PORT`, `MAX_INPUT_KB`, `COMPILE_TIMEOUT_MS`.
-5. Déployer, puis vérifier que le conteneur passe `healthy`.
-
-Le compose utilise `pull_policy: never`, un système de fichiers en lecture seule,
-`cap_drop: ALL`, `no-new-privileges` et des limites mémoire/PID.
+Le compose fige la version de l'image (jamais `latest`) et utilise un système de fichiers
+en lecture seule, `cap_drop: ALL`, `no-new-privileges` et des limites mémoire/PID.
 
 ## Mise à jour quand le plugin change de version D2
 
@@ -201,18 +213,18 @@ Symptôme : `npm run check-plugin-version` échoue (exit 1) après une nouvelle 
    npm test
    npm run check-plugin-version
    ```
-5. Commit, puis reconstruire l'image avec un tag reflétant la version :
-   `docker build -t d2-validator-mcp:d2-<nouvelle-version> .`
-6. Dans Portainer, passer `D2V_IMAGE=d2-validator-mcp:d2-<nouvelle-version>` (ou modifier
-   le défaut dans le compose du repo `stacks`) et redéployer la stack.
-7. Vérifier : `d2_engine_version` renvoie la nouvelle version.
+5. Augmenter la version du fork (`npm version minor --no-git-tag-version`), commit,
+   `git tag v<version>`, puis `install/build-and-push.sh`.
+6. Dans le repo `stacks`, changer la version de l'image dans `docker-compose.yml`
+   (`morphe777/d2-validator-mcp:<version>`), commit, puis redéployer la stack dans Portainer.
+7. Vérifier : `d2_engine_version` renvoie la nouvelle version de `@terrastruct/d2`.
 
 ## Skill D2
 
 `skills/d2/SKILL.md` (hérité du projet d'origine) apprend aux agents à écrire du D2.
-Ses exemples compilent avec ce moteur, sauf la section *Imports* (voir les limitations).
-Certaines consignes (enregistrement des SVG dans `diagrams/`, rendu ASCII) visent un
-usage hors Obsidian.
+Il est adapté à ce service : workflow Obsidian (le code va dans le bloc ` ```d2 ` de la
+note, validé par `d2_validate` avant écriture), pas d'`@import`, et tous ses exemples
+compilent avec le moteur v0.7.0-HEAD.
 
 ## Licence
 
