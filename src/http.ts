@@ -3,11 +3,12 @@
  *
  *   POST /mcp     MCP JSON-RPC (Streamable HTTP transport, no sessions)
  *   GET|DELETE /mcp  405 — no server-initiated streams or sessions in stateless mode
+ *   GET /health   200 when the D2 engine is loaded, 503 otherwise
  */
 
 import http from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createMcpServer } from "./server.js";
+import { createMcpServer, isEngineReady } from "./server.js";
 import type { Config } from "./config.js";
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -70,6 +71,10 @@ export function createHttpServer(_config: Config): http.Server {
         if (url.pathname === "/mcp") {
           if (req.method === "POST") return await handleMcpPost(req, res);
           return sendJson(res, 405, jsonRpcError(-32000, "Method not allowed: use POST (stateless server)"), { Allow: "POST" });
+        }
+        if (url.pathname === "/health" && (req.method === "GET" || req.method === "HEAD")) {
+          const ready = isEngineReady();
+          return sendJson(res, ready ? 200 : 503, { status: ready ? "ok" : "starting", engineReady: ready });
         }
         sendJson(res, 404, { error: "Not found" });
       } catch (err) {

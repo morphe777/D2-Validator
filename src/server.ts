@@ -736,7 +736,15 @@ Layout guidance:
   return server;
 }
 
-/** Warm up the dagre WASM code path so the first real call doesn't pay the JIT cost. */
+let engineReady = false;
+
+/** True once the D2 WASM engine has loaded and compiled a first diagram. */
+export function isEngineReady(): boolean {
+  return engineReady;
+}
+
+/** Load the engine and warm up the dagre code path so the first real call doesn't pay the JIT cost. */
 export async function warmUp(): Promise<void> {
   await getD2().compile("a -> b", { options: { layout: "dagre" } });
+  engineReady = true;
 }
