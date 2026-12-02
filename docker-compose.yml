@@ -1,0 +1,39 @@
+# d2-validator-mcp — stack for Portainer (Stacks > Add stack > Repository).
+#
+# The fork is private and not pushed to any registry: build the image on the Docker
+# host first (see README, "Deployment"), e.g.
+#   docker build -t d2-validator-mcp:d2-0.1.33 /path/to/d2-validator-mcp
+# then deploy this stack. Set MCP_TOKEN in Portainer's "Environment variables".
+
+services:
+  d2-validator-mcp:
+    image: ${D2V_IMAGE:-d2-validator-mcp:d2-0.1.33}
+    pull_policy: never # local image, never pulled from a registry
+    container_name: d2-validator-mcp
+    restart: unless-stopped
+    ports:
+      - "${D2V_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      MAX_INPUT_KB: ${MAX_INPUT_KB:-256}
+      COMPILE_TIMEOUT_MS: ${COMPILE_TIMEOUT_MS:-10000}
+    # Hardening: stateless service, no writes, no privileges.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
