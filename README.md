@@ -1,6 +1,6 @@
 # d2-mcp-server
 
-An MCP (Model Context Protocol) server for the [D2 diagram language](https://d2lang.com). Lets LLMs render, validate, and format D2 diagrams without requiring the `d2` binary — rendering is powered by the `@terrastruct/d2` WASM package.
+An MCP (Model Context Protocol) server for the [D2 diagram language](https://d2lang.com). Lets LLMs render, validate and inspect D2 diagrams without requiring the `d2` binary — rendering is powered by the `@terrastruct/d2` WASM package.
 
 ## Tools
 
@@ -9,7 +9,6 @@ An MCP (Model Context Protocol) server for the [D2 diagram language](https://d2l
 | `d2_render` | Compile and render D2 source to SVG | No |
 | `d2_inspect` | Parse D2 and return a structured text summary of shapes/connections (fast preview, no rendering) | No |
 | `d2_validate` | Check D2 syntax and return errors | No |
-| `d2_format` | Canonically format D2 source code | Yes |
 | `d2_list_themes` | List all available themes with IDs | No |
 | `d2_list_layouts` | List available layout engines | No |
 
@@ -30,7 +29,6 @@ This drops `skills/d2/SKILL.md` into your agent's skills directory so it's autom
 ## Requirements
 
 - Node.js 18+
-- `d2` binary only required for `d2_format` — install from [d2lang.com](https://d2lang.com) or set `D2_PATH` env var
 
 ## Install
 

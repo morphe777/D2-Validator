@@ -1,14 +1,12 @@
 /**
  * MCP Server for D2 diagram language.
  *
- * Uses @terrastruct/d2 WASM package for rendering — no d2 binary required.
- * Optional: set D2_PATH env var to a d2 binary for the d2_format tool.
+ * Uses the @terrastruct/d2 WASM package only — no d2 binary, no child processes.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { D2, type CompileOptions } from "@terrastruct/d2";
-import { spawn } from "child_process";
 import { summarizeD2 } from "./inspect.js";
 
 // --- Constants ---
@@ -76,55 +74,6 @@ export function getD2(): D2 {
     d2Instance = new D2();
   }
   return d2Instance;
-}
-
-// --- Binary runner (for format tool only) ---
-
-interface BinaryResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-}
-
-async function runD2Binary(
-  args: string[],
-  stdin: string
-): Promise<BinaryResult> {
-  const d2Path = process.env.D2_PATH || "d2";
-
-  return new Promise((resolve, reject) => {
-    const child = spawn(d2Path, args, { stdio: ["pipe", "pipe", "pipe"] });
-
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout.on("data", (data: Buffer) => {
-      stdout += data.toString();
-    });
-    child.stderr.on("data", (data: Buffer) => {
-      stderr += data.toString();
-    });
-
-    child.on("close", (code: number | null) => {
-      resolve({ stdout, stderr, exitCode: code ?? 1 });
-    });
-
-    child.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") {
-        reject(
-          new Error(
-            `d2 binary not found. Install d2 from https://d2lang.com or set D2_PATH env var. ` +
-              `Note: d2_render and d2_validate work without the binary.`
-          )
-        );
-      } else {
-        reject(err);
-      }
-    });
-
-    child.stdin.write(stdin, "utf8");
-    child.stdin.end();
-  });
 }
 
 // --- Zod schemas ---
@@ -249,18 +198,6 @@ const ValidateInputSchema = z
   .strict();
 
 type ValidateInput = z.infer<typeof ValidateInputSchema>;
-
-const FormatInputSchema = z
-  .object({
-    d2_code: z
-      .string()
-      .min(1, "D2 code cannot be empty")
-      .max(100_000, "D2 code too large (limit 100K chars)")
-      .describe("The D2 diagram source code to format"),
-  })
-  .strict();
-
-type FormatInput = z.infer<typeof FormatInputSchema>;
 
 // --- MCP Server ---
 
@@ -540,76 +477,6 @@ Error handling:
         return {
           isError: true,
           content: [{ type: "text" as const, text: `Error inspecting D2 diagram: ${msg}` }],
-        };
-      }
-    }
-  );
-
-  // Tool: d2_format
-  server.registerTool(
-    "d2_format",
-    {
-      title: "Format D2 Code",
-      description: `Format D2 diagram source code using the d2 binary formatter.
-
-Normalizes whitespace, indentation, and syntax to D2's canonical style.
-The formatted output is semantically equivalent to the input.
-
-NOTE: This tool requires the d2 binary to be installed (unlike d2_render and
-d2_validate which use WASM). Install from https://d2lang.com or set D2_PATH env var.
-
-Args:
-  - d2_code (string): D2 source code to format
-
-Returns:
-  Formatted D2 source code string.
-
-Examples:
-  - Clean up: format "a->b:label" to "a -> b: label"
-  - Normalize after editing: run on any hand-written D2 code
-
-Error Handling:
-  - Returns error if d2 binary is not found (d2_render still works without it)
-  - Returns error if code has syntax errors (format requires valid syntax)`,
-      inputSchema: FormatInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    },
-    async (params: FormatInput) => {
-      try {
-        const result = await withTimeout(
-          runD2Binary(["fmt", "-"], params.d2_code),
-          10_000,
-          "d2_format"
-        );
-
-        if (result.exitCode !== 0) {
-          const errorMsg =
-            result.stderr || result.stdout || "Unknown error";
-          return {
-            isError: true,
-            content: [
-              {
-                type: "text" as const,
-                text: `Error formatting D2 code: ${errorMsg.trim()}`,
-              },
-            ],
-          };
-        }
-
-        return {
-          content: [{ type: "text" as const, text: result.stdout }],
-        };
-      } catch (error) {
-        const msg =
-          error instanceof Error ? error.message : String(error);
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: `Error: ${msg}` }],
         };
       }
     }

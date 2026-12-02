@@ -1,5 +1,5 @@
 /**
- * Live integration test — exercises every d2_render option and the validate/format tools.
+ * Live integration test — exercises every d2_render option and the validate tool.
  * Run: node test-live.mjs
  */
 
@@ -290,22 +290,6 @@ await test("ELK timeout safety — ELK still works but is slow", async () => {
   } catch (e) {
     fail("elk", `threw: ${e.message}`);
   }
-});
-
-await test("d2_format via d2 binary (stdin)", async () => {
-  const { spawn } = await import("child_process");
-  const code = "a->b:label\nb->c";
-  const result = await new Promise((resolve) => {
-    const child = spawn("d2", ["fmt", "-"], { stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
-    child.stdout.on("data", d => stdout += d);
-    child.stderr.on("data", d => stderr += d);
-    child.on("close", code => resolve({ stdout, stderr, code }));
-    child.stdin.write(code);
-    child.stdin.end();
-  });
-  if (result.code === 0 && result.stdout.includes("->")) ok(`format output: ${result.stdout.trim()}`);
-  else fail("d2 fmt", result.stderr || `exit ${result.code}`);
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────
