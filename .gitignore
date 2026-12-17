@@ -2,3 +2,13 @@ node_modules/
 dist/
 *.js.map
 *.d.ts.map
+
+# Personal dev skill (local link)
+.claude/skills/
+
+# Agent instructions and local follow-up files
+CLAUDE.md
+.suivi/
+
+# Private data (strings checked by the pre-push hook)
+data/
